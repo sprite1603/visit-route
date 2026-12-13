@@ -59,7 +59,12 @@ label{font-size:13px;color:var(--sub);display:block;margin-bottom:4px}
 .sum b{display:block;font-size:26px;line-height:1.1}
 .sum span{font-size:12px;color:var(--sub)}
 ol.legs{list-style:none;margin:0;padding:0}
-ol.legs li{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
+ol.legs li{display:flex;flex-wrap:wrap;gap:10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
+.legmap{flex-basis:100%}
+.legmap summary{cursor:pointer;font-size:13px;color:var(--ac2);min-height:32px;display:flex;align-items:center}
+.legmap iframe{display:block;width:100%;height:260px;border:0;border-radius:10px;margin-top:4px;background:var(--line)}
+.keybox summary{cursor:pointer;font-size:14px;color:var(--sub);min-height:44px;display:flex;align-items:center}
+.keybox p{font-size:13px;color:var(--sub);margin:6px 0}
 ol.legs .t{flex:none;width:52px;font-weight:700}
 ol.legs .a{flex:1}
 ol.legs .a small{display:block;color:var(--sub);font-size:13px}
@@ -107,6 +112,10 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <ol class="legs" id="legs" style="margin-top:12px"></ol>
 <button id="reopt" type="button" style="width:100%;margin-top:4px">この移動手段で順番を計算し直す</button>
 <div class="saveRow"><input type="text" id="svName" aria-label="保存する名前" placeholder="名前（例：12/15 午前）"><button type="button" class="gm" id="svBtn">このルートを保存</button></div>
+<details class="keybox" id="keyBox"><summary>Googleマップの埋め込み設定（APIキー）</summary>
+<p>Maps Embed API のキーを入れると、各区間の地図をGoogle公式の埋め込みで表示します（無料）。キーはこの端末のブラウザにだけ保存されます。空のままでも簡易表示で試せます。</p>
+<div class="saveRow"><input type="text" id="gkey" aria-label="Google Maps APIキー" placeholder="AIza…" autocomplete="off"><button type="button" id="gkeySave">保存</button></div>
+</details>
 <p class="note">各区間の「タクシー／電車・バス」を押すと、その区間の移動手段を変えられます。到着時刻はすぐ計算し直し、順番も見直したいときは「この移動手段で順番を計算し直す」を押してください。タクシーの時間は道路データ（OpenStreetMap）からの目安で、渋滞は含みません。電車・バスの時間は距離から出したおおよその目安（駅までの徒歩と待ち時間込み）なので、実際の乗換は「乗換」でGoogleマップを開いて確認してください。「Googleマップでナビ開始」は全区間タクシーのときに出ます。</p>
 </section>
 </main>
@@ -224,6 +233,14 @@ const fmtMin=s=>{const m=Math.round(s/60);return m>=60?`${Math.floor(m/60)}時�
 const fmtKm=m=>(m/1000).toFixed(1)+'km';
 const toSec=s=>{if(!s)return null;const [h,m]=s.split(':').map(Number);return h*3600+m*60};
 const fmtT=sec=>{const m=Math.round(sec/60),h=Math.floor(m/60);return (h>=24?'翌':'')+String(h%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+// 区間の地図（iframe）のURL。APIキーがあれば公式の Maps Embed API、なければキー不要の簡易表示
+const GKEY='visit-route-gkey';
+const getKey=()=>{try{return localStorage.getItem(GKEY)||''}catch(e){return ''}};
+function embedUrl(o,d,m){
+  const k=getKey();
+  if(k)return `https://www.google.com/maps/embed/v1/directions?key=${encodeURIComponent(k)}&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&mode=${m}&language=ja&region=JP`;
+  return `https://maps.google.com/maps?saddr=${encodeURIComponent(o)}&daddr=${encodeURIComponent(d)}&dirflg=${{driving:'d',transit:'r',walking:'w'}[m]}&hl=ja&output=embed`;
+}
 const gmDir=(o,d,m='driving')=>`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&travelmode=${m}`;
 
 $('go').onclick=()=>calc();
@@ -320,14 +337,16 @@ function render(){
     const from=a===0?last.startQ:pts[a].addr,to=b===0?last.startQ:pts[b].addr;
     const href=lm==='taxi'?gmDir(from,to):gmDir(from,to,walk?'walking':'transit');
     const nav=`<a href="${href}" target="_blank" rel="noopener">${lm==='taxi'?'ナビ':walk?'徒歩':'乗換'}</a>`;
+    const gm=lm==='taxi'?'driving':walk?'walking':'transit';
+    const emap=`<details class="legmap" open><summary>Googleマップで見る（${lm==='taxi'?'車':walk?'徒歩':'電車・バス'}）</summary><iframe loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="区間の地図" src="${esc(embedUrl(from,to,gm))}"></iframe></details>`;
     const pick=`<span class="pick" role="group" aria-label="この区間の移動手段">
 <button type="button" data-leg="${a}-${b}" data-m="taxi" aria-pressed="${lm==='taxi'}">タクシー ${fmtMin(M.dur[a][b])}</button><button type="button" data-leg="${a}-${b}" data-m="transit" aria-pressed="${lm!=='taxi'}">${walk?'徒歩':'電車・バス'} 約${fmtMin(M.tr.dur[a][b])}</button></span>`;
-    if(b===0){rows.push(`<li><span class="t">${fmtT(R.ret)}</span><span class="a">帰着<small>${esc(pts[0].title)}</small>${pick}</span>${nav}</li>`);continue}
+    if(b===0){rows.push(`<li><span class="t">${fmtT(R.ret)}</span><span class="a">帰着<small>${esc(pts[0].title)}</small>${pick}</span>${nav}${emap}</li>`);continue}
     const L=R.legs[k-1],p=pts[b];
     const notes=[(p.from||p.to)?`指定 ${p.from||''}〜${p.to||''}`:''];
     if(L.wait>=60)notes.push(`<span class="wait">${fmtMin(L.wait)}待って${fmtT(L.start)}から訪問</span>`);
     if(L.over>0)notes.push(`<span class="late">${fmtMin(L.over)}遅れ</span>`);
-    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目<span class="src">入力の<b>${p.row}</b></span>${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}</li>`);
+    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目<span class="src">入力の<b>${p.row}</b></span>${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}${emap}</li>`);
   }
   $('legs').innerHTML=rows.join('');
   const wait=R.legs.reduce((s,l)=>s+l.wait,0);
@@ -344,6 +363,12 @@ $('legs').addEventListener('click',e=>{
   last.over[b.dataset.leg]=b.dataset.m;render();
 });
 $('reopt').onclick=()=>{if(last)optimize()};
+$('gkey').value=getKey();
+$('gkeySave').onclick=()=>{
+  try{const v=$('gkey').value.trim();v?localStorage.setItem(GKEY,v):localStorage.removeItem(GKEY)}catch(e){}
+  $('keyBox').open=false;if(last)render();
+  status($('gkey').value.trim()?'APIキーを保存しました':'APIキーを消しました（簡易表示になります）');
+};
 
 async function drawMap(pts,seq,road){
   if(!window.L)return;
