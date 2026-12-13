@@ -55,14 +55,11 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <body>
 <main>
 <h1>訪問ルート</h1>
-<p class="lead">訪問先を入れると、出発地から全件回って戻る最短の順番を計算します。時間指定がある訪問先は、その時間に合わせた順番にします。</p>
+<p class="lead">訪問先を入れると、東京北サービスセンターから全件回って戻る最短の順番を計算します。時間指定がある訪問先は、その時間に合わせた順番にします。</p>
 
 <section>
 <h2>出発地（ここに戻ります）</h2>
-<div class="row">
-<input type="text" id="start" placeholder="住所、または「現在地」ボタン">
-</div>
-<button id="here" type="button" style="width:100%">📍 現在地を使う</button>
+<p style="margin:0"><b>パナソニック 東京北サービスセンター</b><br><span style="color:var(--sub);font-size:14px">東京都杉並区本天沼3丁目43番16号</span></p>
 </section>
 
 <section>
@@ -93,10 +90,11 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 const $=id=>document.getElementById(id);
 const KEY='visit-route-v1';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let startPos=null; // {lat,lng} from geolocation
+// 出発地・帰着地（固定）
+const START={name:'パナソニック 東京北サービスセンター',addr:'東京都杉並区本天沼3丁目43番16号'};
 let map=null,layer=null,last=null;
 
-function save(){try{localStorage.setItem(KEY,JSON.stringify({start:$('start').value,stops:stopsIn(),stay:$('stay').value}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({stops:stopsIn(),stay:$('stay').value}))}catch(e){}}
 // 訪問先の入力値 {addr, from, to}（from/to は "HH:MM" または空）
 function stopsIn(){return [...document.querySelectorAll('#list .stop')].map(s=>({addr:s.querySelector('.ad').value.trim(),from:s.querySelector('.fr').value,to:s.querySelector('.to').value}))}
 function renderList(vals){
@@ -105,7 +103,6 @@ function renderList(vals){
 }
 function load(){
   let d={};try{d=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
-  $('start').value=d.start||'';
   $('stay').value=d.stay??30;
   let a=d.stops||(d.addrs||[]).map(x=>({addr:x}));
   if(!a.length)a=[{},{},{}];
@@ -122,17 +119,7 @@ $('list').addEventListener('click',e=>{
   const b=e.target.closest('[data-del]');if(!b)return;const a=stopsIn();a.splice(+b.dataset.del,1);if(!a.length)a.push({});renderList(a);save()});
 $('list').addEventListener('input',save);
 $('list').addEventListener('change',save);
-$('start').addEventListener('input',()=>{startPos=null;save()});
 $('stay').addEventListener('input',save);
-
-$('here').onclick=()=>{
-  if(!navigator.geolocation){status('この端末では現在地が使えません',true);return}
-  status('現在地を取得中…');
-  navigator.geolocation.getCurrentPosition(p=>{
-    startPos={lat:p.coords.latitude,lng:p.coords.longitude};
-    $('start').value='現在地';status('現在地を取得しました');save();
-  },err=>status('現在地を取得できませんでした（位置情報の許可を確認してください）',true),{enableHighAccuracy:true,timeout:15000});
-};
 
 // 住所 → 座標（国土地理院の住所検索API）。「35.68,139.76」形式もそのまま使える
 async function geocode(q){
@@ -204,12 +191,10 @@ $('go').onclick=async()=>{
   const bad=list.find(s=>s.from&&s.to&&s.from>s.to);
   if(bad){status(`「${bad.addr}」の時間指定の開始が終了より後になっています`,true);return}
   if(list.length>8){status('一度に計算できるのは8件までです',true);return}
-  const sv=$('start').value.trim();
-  if(!startPos&&!sv){status('出発地を入れるか「現在地を使う」を押してください',true);return}
   $('go').disabled=true;
   try{
     status('住所を地図上の位置に変換中…');
-    const start=startPos?{...startPos,title:'現在地'}:await geocode(sv);
+    const start={...await geocode(START.addr),title:START.name};
     const stops=[];
     for(const s of list){const g=await geocode(s.addr);stops.push({...g,...s})}
     const pts=[start,...stops];
@@ -220,7 +205,7 @@ $('go').onclick=async()=>{
     const stay=Math.max(0,+$('stay').value||0)*60;
     const R=solve(M.dur,wins,dep,stay);
     if(!R)throw new Error('ルートが見つかりませんでした（道路でつながらない地点があります）');
-    last={start,startQ:startPos?`${start.lat},${start.lng}`:sv,stops,order:R.order};
+    last={start,startQ:START.addr,stops,order:R.order};
     show(pts,R,M,dep);
     const msg=[];
     if(R.late>0)msg.push('どの順番でも間に合わない時間指定があります（赤字の訪問先）。出発を早めるか指定を見直してください');
