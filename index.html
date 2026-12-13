@@ -39,6 +39,14 @@ button:disabled{opacity:.5}
 .wait{color:var(--ac2)}
 .src{display:inline-flex;align-items:center;gap:4px;margin-left:8px;font-size:12px;color:var(--sub);font-weight:400;vertical-align:2px}
 .src b{width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--bg);display:inline-grid;place-items:center;font-size:12px}
+.saved summary{cursor:pointer;font-weight:700;min-height:28px;list-style-position:inside}
+.sv{list-style:none;margin:10px 0 0;padding:0}
+.sv li{display:flex;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.sv .nm{flex:1}.sv .nm small{display:block;color:var(--sub);font-size:12px}
+.sv button{flex:none;min-height:40px;font-size:14px;padding:0 10px}
+.sv button.dz{color:var(--ac)}
+.saveRow{display:flex;gap:8px;margin-top:12px}.saveRow input{flex:1}.saveRow button{flex:none}
+.empty{color:var(--sub);font-size:14px;margin:10px 0 0}
 .row .n{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-size:13px;font-weight:700}
 .row input{flex:1}
 .row button{flex:none;width:44px;padding:0}
@@ -68,6 +76,11 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <p class="lead">訪問先を入れると、東京北サービスセンターから全件回って戻る最短の順番を計算します。時間指定がある訪問先は、その時間に合わせた順番にします。</p>
 
 <section>
+<details class="saved" id="savedBox"><summary>保存したルート（<span id="svCount">0</span>件）</summary>
+<ul class="sv" id="svList"></ul></details>
+</section>
+
+<section>
 <h2>出発地（ここに戻ります）</h2>
 <p style="margin:0"><b>パナソニック 東京北サービスセンター</b><br><span style="color:var(--sub);font-size:14px">東京都杉並区本天沼3丁目43番16号</span></p>
 </section>
@@ -93,6 +106,7 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <button class="gm" id="gmap" type="button" style="width:100%">Googleマップでナビ開始</button>
 <ol class="legs" id="legs" style="margin-top:12px"></ol>
 <button id="reopt" type="button" style="width:100%;margin-top:4px">この移動手段で順番を計算し直す</button>
+<div class="saveRow"><input type="text" id="svName" aria-label="保存する名前" placeholder="名前（例：12/15 午前）"><button type="button" class="gm" id="svBtn">このルートを保存</button></div>
 <p class="note">各区間の「タクシー／電車・バス」を押すと、その区間の移動手段を変えられます。到着時刻はすぐ計算し直し、順番も見直したいときは「この移動手段で順番を計算し直す」を押してください。タクシーの時間は道路データ（OpenStreetMap）からの目安で、渋滞は含みません。電車・バスの時間は距離から出したおおよその目安（駅までの徒歩と待ち時間込み）なので、実際の乗換は「乗換」でGoogleマップを開いて確認してください。「Googleマップでナビ開始」は全区間タクシーのときに出ます。</p>
 </section>
 </main>
@@ -212,7 +226,9 @@ const toSec=s=>{if(!s)return null;const [h,m]=s.split(':').map(Number);return h*
 const fmtT=sec=>{const m=Math.round(sec/60),h=Math.floor(m/60);return (h>=24?'翌':'')+String(h%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
 const gmDir=(o,d,m='driving')=>`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&travelmode=${m}`;
 
-$('go').onclick=async()=>{
+$('go').onclick=()=>calc();
+// preset：保存したルートの順番と区間ごとの移動手段（呼び出し時のみ）
+async function calc(preset){
   const list=stopsIn().map((s,i)=>({...s,row:i+1})).filter(s=>s.addr);
   if(!list.length){status('訪問先を1件以上入れてください',true);return}
   const bad=list.find(s=>s.from&&s.to&&s.from>s.to);
@@ -233,11 +249,53 @@ $('go').onclick=async()=>{
       dep:toSec($('dep').value)??toSec('09:00'),
       stay:Math.max(0,+$('stay').value||0)*60,
       def:mode(),over:{},order:null};
-    optimize();
+    last.sig=sig();
+    if(preset&&preset.order&&preset.order.length===stops.length){last.order=preset.order;last.over=preset.over||{};render()}
+    else optimize();
+    $('svName').value=preset?.name||defaultName();
     $('res').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){status(e.message||'計算に失敗しました',true)}
   finally{$('go').disabled=false}
+}
+
+// ===== ルートの保存・呼び出し（この端末のブラウザに保存）=====
+const SKEY='visit-route-saved';
+const sig=()=>JSON.stringify([stopsIn(),$('dep').value,$('stay').value,mode()]);
+const readSaved=()=>{try{return JSON.parse(localStorage.getItem(SKEY)||'[]')}catch(e){return []}};
+const writeSaved=a=>{try{localStorage.setItem(SKEY,JSON.stringify(a));return true}catch(e){return false}};
+function defaultName(){const d=new Date(),f=stopsIn().find(s=>s.addr);return `${d.getMonth()+1}/${d.getDate()} ${$('dep').value||''}発${f?' '+f.addr.slice(0,12):''}`}
+function renderSaved(){
+  const a=readSaved();$('svCount').textContent=a.length;
+  $('svList').innerHTML=a.length?a.map(r=>`<li><span class="nm">${esc(r.name)}<small>${r.stops.filter(s=>s.addr).length}件・${esc(r.dep||'')}発・保存 ${esc(r.savedAt)}</small></span><button type="button" data-load="${r.id}">呼び出す</button><button type="button" class="dz" data-rm="${r.id}">削除</button></li>`).join(''):'<li class="empty">まだ保存したルートはありません</li>';
+}
+$('svBtn').onclick=()=>{
+  if(!last){status('先にルートを計算してください',true);return}
+  const name=$('svName').value.trim()||defaultName();
+  const d=new Date(),at=`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+  // 計算後に入力を変えていたら、順番は保存せず入力内容だけ保存（呼び出し時に計算し直す）
+  const same=last.sig===sig();
+  const a=readSaved(),old=a.findIndex(r=>r.name===name);
+  const rec={id:old>=0?a[old].id:String(Date.now()),name,savedAt:at,stops:stopsIn(),dep:$('dep').value,stay:$('stay').value,mode:mode(),result:same?{order:last.order,over:last.over}:null};
+  if(old>=0)a[old]=rec;else a.unshift(rec);
+  if(!writeSaved(a)){status('保存できませんでした（ブラウザの保存領域が使えません）',true);return}
+  renderSaved();
+  status(old>=0?`「${name}」を上書き保存しました`:`「${name}」を保存しました`+(same?'':'（入力が計算後に変わっているので、呼び出したときに計算し直します）'));
 };
+$('svList').addEventListener('click',e=>{
+  const ld=e.target.closest('[data-load]'),rm=e.target.closest('[data-rm]');
+  if(ld){
+    const r=readSaved().find(x=>x.id===ld.dataset.load);if(!r)return;
+    renderList(r.stops.length?r.stops:[{}]);$('dep').value=r.dep||'';$('stay').value=r.stay??30;
+    document.querySelector(`input[name=mode][value=${r.mode==='transit'?'transit':'taxi'}]`).checked=true;
+    save();$('savedBox').open=false;
+    calc({...(r.result||{}),name:r.name});
+  }
+  if(rm){
+    // 誤操作防止：1回目で確認表示、2回目で削除
+    if(rm.dataset.sure!=='1'){rm.dataset.sure='1';rm.textContent='本当に削除';setTimeout(()=>{if(rm.isConnected){rm.dataset.sure='';rm.textContent='削除'}},4000);return}
+    writeSaved(readSaved().filter(x=>x.id!==rm.dataset.rm));renderSaved();
+  }
+});
 
 // 区間ごとの移動手段：個別に選んだものがあればそれ、なければ上で選んだ移動手段
 const legMode=(a,b)=>last.over[a+'-'+b]||last.def;
@@ -315,6 +373,7 @@ $('gmap').onclick=()=>{
 };
 
 load();
+renderSaved();
 }
 </script>
 </body>
