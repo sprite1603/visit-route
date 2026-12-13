@@ -28,6 +28,14 @@ button:disabled{opacity:.5}
 .win input{flex:1;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:16px;width:auto}
 .win button{flex:none;min-height:36px;padding:0 8px;font-size:13px}
 .late{color:var(--ac);font-weight:700}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg label{margin:0;display:flex;align-items:center;justify-content:center;min-height:44px;font-size:15px;color:var(--ink);cursor:pointer}
+.seg input{position:absolute;opacity:0}
+.seg label:has(input:checked){background:var(--ink);color:var(--bg);font-weight:700}
+.seg label:has(input:focus-visible){outline:3px solid var(--ac2);outline-offset:-3px}
+.mv{display:block;font-size:13px}
+.mv .on{font-weight:700;color:var(--ink)}
+.lk{flex:none;display:flex;flex-direction:column;gap:6px}
 .wait{color:var(--ac2)}
 .row .n{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-size:13px;font-weight:700}
 .row input{flex:1}
@@ -70,6 +78,8 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <div><label for="dep">出発時刻</label><input type="time" id="dep"></div>
 <div><label for="stay">1件あたりの滞在（分）</label><input type="number" id="stay" min="0" step="5" value="30"></div>
 </div>
+<div style="margin-top:14px"><label>移動手段（順番と到着時刻の計算に使います）</label>
+<div class="seg"><label><input type="radio" name="mode" value="taxi" checked>タクシー</label><label><input type="radio" name="mode" value="transit">公共交通機関</label></div></div>
 </section>
 
 <button class="pri" id="go" type="button">最短ルートを計算</button>
@@ -80,7 +90,7 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <div class="sum" id="sum"></div>
 <button class="gm" id="gmap" type="button" style="width:100%">Googleマップでナビ開始</button>
 <ol class="legs" id="legs" style="margin-top:12px"></ol>
-<p class="note">移動時間は道路データ（OpenStreetMap）からの車の目安で、渋滞は含みません。モバイルブラウザのGoogleマップは経由地が3件までのことがあるので、その場合は各行の「ナビ」で区間ごとに開いてください。</p>
+<p class="note">タクシーの時間は道路データ（OpenStreetMap）からの目安で、渋滞は含みません。公共交通機関の時間は距離から出したおおよその目安（駅までの徒歩と待ち時間込み）なので、実際の乗換は各行の「乗換」でGoogleマップを開いて確認してください。近い場所は徒歩の時間を出します。モバイルブラウザのGoogleマップは経由地が3件までのことがあるので、その場合は各行の「車」で区間ごとに開いてください。</p>
 </section>
 </main>
 
@@ -94,7 +104,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const START={name:'パナソニック 東京北サービスセンター',addr:'東京都杉並区本天沼3丁目43番16号'};
 let map=null,layer=null,last=null;
 
-function save(){try{localStorage.setItem(KEY,JSON.stringify({stops:stopsIn(),stay:$('stay').value}))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({stops:stopsIn(),stay:$('stay').value,mode:mode()}))}catch(e){}}
 // 訪問先の入力値 {addr, from, to}（from/to は "HH:MM" または空）
 function stopsIn(){return [...document.querySelectorAll('#list .stop')].map(s=>({addr:s.querySelector('.ad').value.trim(),from:s.querySelector('.fr').value,to:s.querySelector('.to').value}))}
 function renderList(vals){
@@ -104,6 +114,7 @@ function renderList(vals){
 function load(){
   let d={};try{d=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
   $('stay').value=d.stay??30;
+  if(d.mode==='transit')document.querySelector('input[name=mode][value=transit]').checked=true;
   let a=d.stops||(d.addrs||[]).map(x=>({addr:x}));
   if(!a.length)a=[{},{},{}];
   renderList(a);
@@ -120,6 +131,8 @@ $('list').addEventListener('click',e=>{
 $('list').addEventListener('input',save);
 $('list').addEventListener('change',save);
 $('stay').addEventListener('input',save);
+const mode=()=>document.querySelector('input[name=mode]:checked').value;
+document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',()=>{save();$('gmap').hidden=mode()==='transit'}));
 
 // 住所 → 座標（国土地理院の住所検索API）。「35.68,139.76」形式もそのまま使える
 async function geocode(q){
@@ -146,6 +159,17 @@ async function matrix(pts){
     const dist=pts.map(a=>pts.map(b=>hav(a,b)*1.3));
     return{dur:dist.map(r=>r.map(d=>d/(30/3.6))),dist,road:false};
   }
+}
+
+// 公共交通機関のおおよその所要時間（無料で使える乗換APIがないため距離から推定）
+// 道のり≒直線×1.3。電車・バスは駅までの徒歩と待ちで20分＋時速22km、徒歩は時速4.8km。速い方を採用
+function transitMatrix(pts){
+  const kind=[],dur=pts.map((a,i)=>pts.map((b,j)=>{
+    const d=hav(a,b)*1.3,walk=d/(4.8/3.6),ride=20*60+d/(22/3.6);
+    (kind[i]||(kind[i]=[]))[j]=walk<=ride?'walk':'ride';
+    return Math.min(walk,ride);
+  }));
+  return{dur,kind};
 }
 
 // 時刻はすべて「その日の0時からの秒」
@@ -183,7 +207,7 @@ const fmtMin=s=>{const m=Math.round(s/60);return m>=60?`${Math.floor(m/60)}時�
 const fmtKm=m=>(m/1000).toFixed(1)+'km';
 const toSec=s=>{if(!s)return null;const [h,m]=s.split(':').map(Number);return h*3600+m*60};
 const fmtT=sec=>{const m=Math.round(sec/60),h=Math.floor(m/60);return (h>=24?'翌':'')+String(h%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
-const gmDir=(o,d)=>`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&travelmode=driving`;
+const gmDir=(o,d,m='driving')=>`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&travelmode=${m}`;
 
 $('go').onclick=async()=>{
   const list=stopsIn().filter(s=>s.addr);
@@ -200,16 +224,18 @@ $('go').onclick=async()=>{
     const pts=[start,...stops];
     status('移動時間を計算中…');
     const M=await matrix(pts);
+    M.tr=transitMatrix(pts);
+    const md=mode();
     const wins=[null,...stops.map(s=>({a:toSec(s.from),b:toSec(s.to)}))];
     const dep=toSec($('dep').value)??toSec('09:00');
     const stay=Math.max(0,+$('stay').value||0)*60;
-    const R=solve(M.dur,wins,dep,stay);
+    const R=solve(md==='transit'?M.tr.dur:M.dur,wins,dep,stay);
     if(!R)throw new Error('ルートが見つかりませんでした（道路でつながらない地点があります）');
-    last={start,startQ:START.addr,stops,order:R.order};
+    last={start,startQ:START.addr,stops,order:R.order,mode:md};
     show(pts,R,M,dep);
     const msg=[];
     if(R.late>0)msg.push('どの順番でも間に合わない時間指定があります（赤字の訪問先）。出発を早めるか指定を見直してください');
-    if(!M.road)msg.push('道路データに接続できなかったため、直線距離からの目安で計算しました');
+    if(!M.road&&md==='taxi')msg.push('道路データに接続できなかったため、直線距離からの目安で計算しました');
     status(msg.join('。'),msg.length>0);
   }catch(e){status(e.message||'計算に失敗しました',true)}
   finally{$('go').disabled=false}
@@ -221,27 +247,29 @@ function show(pts,R,M,dep){
   let totD=0,rows=[];
   rows.push(`<li><span class="t">${fmtT(dep)}</span><span class="a">出発<small>${esc(pts[0].title)}</small></span></li>`);
   for(let k=1;k<seq.length;k++){
-    const a=seq[k-1],b=seq[k],d=M.dur[a][b],m=M.dist[a][b];
+    const a=seq[k-1],b=seq[k],d=M.dur[a][b],m=M.dist[a][b],td=M.tr.dur[a][b],walk=M.tr.kind[a][b]==='walk';
     totD+=m;
     const from=a===0?last.startQ:pts[a].addr,to=b===0?last.startQ:pts[b].addr;
-    const nav=`<a href="${gmDir(from,to)}" target="_blank" rel="noopener">ナビ</a>`;
-    const move=`${fmtMin(d)} / ${fmtKm(m)}`;
-    if(b===0){rows.push(`<li><span class="t">${fmtT(R.ret)}</span><span class="a">帰着<small>${esc(pts[0].title)}・${move}</small></span>${nav}</li>`);continue}
+    const nav=`<span class="lk"><a href="${gmDir(from,to)}" target="_blank" rel="noopener">車</a><a href="${gmDir(from,to,walk?'walking':'transit')}" target="_blank" rel="noopener">${walk?'徒歩':'乗換'}</a></span>`;
+    const tx=last.mode==='taxi';
+    const move=`<span class="mv"><span class="${tx?'on':''}">タクシー ${fmtMin(d)}（${fmtKm(m)}）</span>・<span class="${tx?'':'on'}">${walk?'徒歩':'電車・バス'} 約${fmtMin(td)}</span></span>`;
+    if(b===0){rows.push(`<li><span class="t">${fmtT(R.ret)}</span><span class="a">帰着<small>${esc(pts[0].title)}${move}</small></span>${nav}</li>`);continue}
     const L=R.legs[k-1],p=pts[b];
     const win=(p.from||p.to)?`指定 ${p.from||''}〜${p.to||''}`:'';
-    const notes=[move,win];
+    const notes=[win];
     if(L.wait>=60)notes.push(`<span class="wait">${fmtMin(L.wait)}待って${fmtT(L.start)}から訪問</span>`);
     if(L.over>0)notes.push(`<span class="late">${fmtMin(L.over)}遅れ</span>`);
-    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}<br>${notes.filter(Boolean).join('・')}</small></span>${nav}</li>`);
+    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}${move}${notes.filter(Boolean).join('・')}</small></span>${nav}</li>`);
   }
   $('legs').innerHTML=rows.join('');
   const wait=R.legs.reduce((s,l)=>s+l.wait,0);
-  $('sum').innerHTML=`<div><b>${fmtT(R.ret)}</b><span>帰着予定</span></div><div><b>${fmtMin(R.drive)}</b><span>移動時間の合計</span></div><div><b>${fmtKm(totD)}</b><span>走行距離</span></div>${wait>=60?`<div><b>${fmtMin(wait)}</b><span>待ち時間の合計</span></div>`:''}`;
-  drawMap(pts,seq);
+  $('sum').innerHTML=`<div><b>${fmtT(R.ret)}</b><span>帰着予定</span></div><div><b>${fmtMin(R.drive)}</b><span>移動時間の合計（${last.mode==='taxi'?'タクシー':'公共交通機関'}）</span></div>${last.mode==='taxi'?`<div><b>${fmtKm(totD)}</b><span>走行距離</span></div>`:''}${wait>=60?`<div><b>${fmtMin(wait)}</b><span>待ち時間の合計</span></div>`:''}`;
+  $('gmap').hidden=last.mode==='transit';
+  drawMap(pts,seq,last.mode==='taxi');
   $('res').scrollIntoView({behavior:'smooth',block:'start'});
 }
 
-async function drawMap(pts,seq){
+async function drawMap(pts,seq,road){
   if(!window.L)return;
   if(!map){
     map=L.map('map');
@@ -254,7 +282,7 @@ async function drawMap(pts,seq){
   seq.slice(1,-1).forEach((i,k)=>L.marker([pts[i].lat,pts[i].lng],{icon:L.divIcon({className:'',html:`<div class="pin">${k+1}</div>`,iconSize:[28,28]})}).addTo(layer));
   let line=L.polyline(ll,{color:'#e8251a',weight:4,dashArray:'6 6'}).addTo(layer);
   map.fitBounds(line.getBounds(),{padding:[30,30]});
-  try{
+  if(road)try{
     const c=seq.map(i=>pts[i].lng+','+pts[i].lat).join(';');
     const j=await (await fetch(`https://router.project-osrm.org/route/v1/driving/${c}?overview=full&geometries=geojson`)).json();
     if(j.code==='Ok'){line.remove();line=L.polyline(j.routes[0].geometry.coordinates.map(([x,y])=>[y,x]),{color:'#e8251a',weight:5}).addTo(layer);map.fitBounds(line.getBounds(),{padding:[30,30]})}
