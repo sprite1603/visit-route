@@ -33,9 +33,9 @@ button:disabled{opacity:.5}
 .seg input{position:absolute;opacity:0}
 .seg label:has(input:checked){background:var(--ink);color:var(--bg);font-weight:700}
 .seg label:has(input:focus-visible){outline:3px solid var(--ac2);outline-offset:-3px}
-.mv{display:block;font-size:13px}
-.mv .on{font-weight:700;color:var(--ink)}
-.lk{flex:none;display:flex;flex-direction:column;gap:6px}
+.pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pick button{min-height:36px;padding:0 10px;font-size:13px;border-radius:18px;color:var(--sub)}
+.pick button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:700}
 .wait{color:var(--ac2)}
 .row .n{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-size:13px;font-weight:700}
 .row input{flex:1}
@@ -78,7 +78,7 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <div><label for="dep">出発時刻</label><input type="time" id="dep"></div>
 <div><label for="stay">1件あたりの滞在（分）</label><input type="number" id="stay" min="0" step="5" value="30"></div>
 </div>
-<div style="margin-top:14px"><label>移動手段（順番と到着時刻の計算に使います）</label>
+<div style="margin-top:14px"><label>基本の移動手段（計算後に区間ごとに変えられます）</label>
 <div class="seg"><label><input type="radio" name="mode" value="taxi" checked>タクシー</label><label><input type="radio" name="mode" value="transit">公共交通機関</label></div></div>
 </section>
 
@@ -90,7 +90,8 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <div class="sum" id="sum"></div>
 <button class="gm" id="gmap" type="button" style="width:100%">Googleマップでナビ開始</button>
 <ol class="legs" id="legs" style="margin-top:12px"></ol>
-<p class="note">タクシーの時間は道路データ（OpenStreetMap）からの目安で、渋滞は含みません。公共交通機関の時間は距離から出したおおよその目安（駅までの徒歩と待ち時間込み）なので、実際の乗換は各行の「乗換」でGoogleマップを開いて確認してください。近い場所は徒歩の時間を出します。モバイルブラウザのGoogleマップは経由地が3件までのことがあるので、その場合は各行の「車」で区間ごとに開いてください。</p>
+<button id="reopt" type="button" style="width:100%;margin-top:4px">この移動手段で順番を計算し直す</button>
+<p class="note">各区間の「タクシー／電車・バス」を押すと、その区間の移動手段を変えられます。到着時刻はすぐ計算し直し、順番も見直したいときは「この移動手段で順番を計算し直す」を押してください。タクシーの時間は道路データ（OpenStreetMap）からの目安で、渋滞は含みません。電車・バスの時間は距離から出したおおよその目安（駅までの徒歩と待ち時間込み）なので、実際の乗換は「乗換」でGoogleマップを開いて確認してください。「Googleマップでナビ開始」は全区間タクシーのときに出ます。</p>
 </section>
 </main>
 
@@ -132,7 +133,7 @@ $('list').addEventListener('input',save);
 $('list').addEventListener('change',save);
 $('stay').addEventListener('input',save);
 const mode=()=>document.querySelector('input[name=mode]:checked').value;
-document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',()=>{save();$('gmap').hidden=mode()==='transit'}));
+document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',save));
 
 // 住所 → 座標（国土地理院の住所検索API）。「35.68,139.76」形式もそのまま使える
 async function geocode(q){
@@ -225,49 +226,64 @@ $('go').onclick=async()=>{
     status('移動時間を計算中…');
     const M=await matrix(pts);
     M.tr=transitMatrix(pts);
-    const md=mode();
-    const wins=[null,...stops.map(s=>({a:toSec(s.from),b:toSec(s.to)}))];
-    const dep=toSec($('dep').value)??toSec('09:00');
-    const stay=Math.max(0,+$('stay').value||0)*60;
-    const R=solve(md==='transit'?M.tr.dur:M.dur,wins,dep,stay);
-    if(!R)throw new Error('ルートが見つかりませんでした（道路でつながらない地点があります）');
-    last={start,startQ:START.addr,stops,order:R.order,mode:md};
-    show(pts,R,M,dep);
-    const msg=[];
-    if(R.late>0)msg.push('どの順番でも間に合わない時間指定があります（赤字の訪問先）。出発を早めるか指定を見直してください');
-    if(!M.road&&md==='taxi')msg.push('道路データに接続できなかったため、直線距離からの目安で計算しました');
-    status(msg.join('。'),msg.length>0);
+    last={pts,M,stops,startQ:START.addr,
+      wins:[null,...stops.map(s=>({a:toSec(s.from),b:toSec(s.to)}))],
+      dep:toSec($('dep').value)??toSec('09:00'),
+      stay:Math.max(0,+$('stay').value||0)*60,
+      def:mode(),over:{},order:null};
+    optimize();
+    $('res').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){status(e.message||'計算に失敗しました',true)}
   finally{$('go').disabled=false}
 };
 
-function show(pts,R,M,dep){
+// 区間ごとの移動手段：個別に選んだものがあればそれ、なければ上で選んだ移動手段
+const legMode=(a,b)=>last.over[a+'-'+b]||last.def;
+const mixed=()=>last.pts.map((_,a)=>last.pts.map((_,b)=>legMode(a,b)==='taxi'?last.M.dur[a][b]:last.M.tr.dur[a][b]));
+
+// 今の選択で最適な順番を探す
+function optimize(){
+  const R=solve(mixed(),last.wins,last.dep,last.stay);
+  if(!R){status('ルートが見つかりませんでした（道路でつながらない地点があります）',true);return}
+  last.order=R.order;render();
+}
+// 順番はそのままで到着時刻などを計算し直して表示
+function render(){
+  const {pts,M}=last,R=simulate(last.order,mixed(),last.wins,last.dep,last.stay);
   $('res').hidden=false;
-  const seq=[0,...R.order,0];
-  let totD=0,rows=[];
-  rows.push(`<li><span class="t">${fmtT(dep)}</span><span class="a">出発<small>${esc(pts[0].title)}</small></span></li>`);
+  const seq=[0,...last.order,0];
+  let dist=0,allTaxi=true,rows=[];
+  rows.push(`<li><span class="t">${fmtT(last.dep)}</span><span class="a">出発<small>${esc(pts[0].title)}</small></span></li>`);
   for(let k=1;k<seq.length;k++){
-    const a=seq[k-1],b=seq[k],d=M.dur[a][b],m=M.dist[a][b],td=M.tr.dur[a][b],walk=M.tr.kind[a][b]==='walk';
-    totD+=m;
+    const a=seq[k-1],b=seq[k],lm=legMode(a,b),walk=M.tr.kind[a][b]==='walk';
+    if(lm==='taxi')dist+=M.dist[a][b];else allTaxi=false;
     const from=a===0?last.startQ:pts[a].addr,to=b===0?last.startQ:pts[b].addr;
-    const nav=`<span class="lk"><a href="${gmDir(from,to)}" target="_blank" rel="noopener">車</a><a href="${gmDir(from,to,walk?'walking':'transit')}" target="_blank" rel="noopener">${walk?'徒歩':'乗換'}</a></span>`;
-    const tx=last.mode==='taxi';
-    const move=`<span class="mv"><span class="${tx?'on':''}">タクシー ${fmtMin(d)}（${fmtKm(m)}）</span>・<span class="${tx?'':'on'}">${walk?'徒歩':'電車・バス'} 約${fmtMin(td)}</span></span>`;
-    if(b===0){rows.push(`<li><span class="t">${fmtT(R.ret)}</span><span class="a">帰着<small>${esc(pts[0].title)}${move}</small></span>${nav}</li>`);continue}
+    const href=lm==='taxi'?gmDir(from,to):gmDir(from,to,walk?'walking':'transit');
+    const nav=`<a href="${href}" target="_blank" rel="noopener">${lm==='taxi'?'ナビ':walk?'徒歩':'乗換'}</a>`;
+    const pick=`<span class="pick" role="group" aria-label="この区間の移動手段">
+<button type="button" data-leg="${a}-${b}" data-m="taxi" aria-pressed="${lm==='taxi'}">タクシー ${fmtMin(M.dur[a][b])}</button><button type="button" data-leg="${a}-${b}" data-m="transit" aria-pressed="${lm!=='taxi'}">${walk?'徒歩':'電車・バス'} 約${fmtMin(M.tr.dur[a][b])}</button></span>`;
+    if(b===0){rows.push(`<li><span class="t">${fmtT(R.ret)}</span><span class="a">帰着<small>${esc(pts[0].title)}</small>${pick}</span>${nav}</li>`);continue}
     const L=R.legs[k-1],p=pts[b];
-    const win=(p.from||p.to)?`指定 ${p.from||''}〜${p.to||''}`:'';
-    const notes=[win];
+    const notes=[(p.from||p.to)?`指定 ${p.from||''}〜${p.to||''}`:''];
     if(L.wait>=60)notes.push(`<span class="wait">${fmtMin(L.wait)}待って${fmtT(L.start)}から訪問</span>`);
     if(L.over>0)notes.push(`<span class="late">${fmtMin(L.over)}遅れ</span>`);
-    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}${move}${notes.filter(Boolean).join('・')}</small></span>${nav}</li>`);
+    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}</li>`);
   }
   $('legs').innerHTML=rows.join('');
   const wait=R.legs.reduce((s,l)=>s+l.wait,0);
-  $('sum').innerHTML=`<div><b>${fmtT(R.ret)}</b><span>帰着予定</span></div><div><b>${fmtMin(R.drive)}</b><span>移動時間の合計（${last.mode==='taxi'?'タクシー':'公共交通機関'}）</span></div>${last.mode==='taxi'?`<div><b>${fmtKm(totD)}</b><span>走行距離</span></div>`:''}${wait>=60?`<div><b>${fmtMin(wait)}</b><span>待ち時間の合計</span></div>`:''}`;
-  $('gmap').hidden=last.mode==='transit';
-  drawMap(pts,seq,last.mode==='taxi');
-  $('res').scrollIntoView({behavior:'smooth',block:'start'});
+  $('sum').innerHTML=`<div><b>${fmtT(R.ret)}</b><span>帰着予定</span></div><div><b>${fmtMin(R.drive)}</b><span>移動時間の合計</span></div>${dist?`<div><b>${fmtKm(dist)}</b><span>タクシーの走行距離</span></div>`:''}${wait>=60?`<div><b>${fmtMin(wait)}</b><span>待ち時間の合計</span></div>`:''}`;
+  $('gmap').hidden=!allTaxi;
+  const msg=[];
+  if(R.late>0)msg.push('間に合わない時間指定があります（赤字の訪問先）。出発を早めるか、指定や移動手段を見直してください');
+  if(!M.road)msg.push('道路データに接続できなかったため、タクシーの時間は直線距離からの目安です');
+  status(msg.join('。'),msg.length>0);
+  drawMap(pts,seq,allTaxi);
 }
+$('legs').addEventListener('click',e=>{
+  const b=e.target.closest('[data-leg]');if(!b||!last)return;
+  last.over[b.dataset.leg]=b.dataset.m;render();
+});
+$('reopt').onclick=()=>{if(last)optimize()};
 
 async function drawMap(pts,seq,road){
   if(!window.L)return;
