@@ -37,6 +37,8 @@ button:disabled{opacity:.5}
 .pick button{min-height:36px;padding:0 10px;font-size:13px;border-radius:18px;color:var(--sub)}
 .pick button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:700}
 .wait{color:var(--ac2)}
+.src{display:inline-flex;align-items:center;gap:4px;margin-left:8px;font-size:12px;color:var(--sub);font-weight:400;vertical-align:2px}
+.src b{width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--bg);display:inline-grid;place-items:center;font-size:12px}
 .row .n{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-size:13px;font-weight:700}
 .row input{flex:1}
 .row button{flex:none;width:44px;padding:0}
@@ -211,7 +213,7 @@ const fmtT=sec=>{const m=Math.round(sec/60),h=Math.floor(m/60);return (h>=24?'�
 const gmDir=(o,d,m='driving')=>`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&travelmode=${m}`;
 
 $('go').onclick=async()=>{
-  const list=stopsIn().filter(s=>s.addr);
+  const list=stopsIn().map((s,i)=>({...s,row:i+1})).filter(s=>s.addr);
   if(!list.length){status('訪問先を1件以上入れてください',true);return}
   const bad=list.find(s=>s.from&&s.to&&s.from>s.to);
   if(bad){status(`「${bad.addr}」の時間指定の開始が終了より後になっています`,true);return}
@@ -267,7 +269,7 @@ function render(){
     const notes=[(p.from||p.to)?`指定 ${p.from||''}〜${p.to||''}`:''];
     if(L.wait>=60)notes.push(`<span class="wait">${fmtMin(L.wait)}待って${fmtT(L.start)}から訪問</span>`);
     if(L.over>0)notes.push(`<span class="late">${fmtMin(L.over)}遅れ</span>`);
-    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}</li>`);
+    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目<span class="src">入力の<b>${p.row}</b></span>${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}</li>`);
   }
   $('legs').innerHTML=rows.join('');
   const wait=R.legs.reduce((s,l)=>s+l.wait,0);
@@ -295,7 +297,7 @@ async function drawMap(pts,seq,road){
   layer=L.layerGroup().addTo(map);
   const ll=seq.map(i=>[pts[i].lat,pts[i].lng]);
   L.marker(ll[0],{icon:L.divIcon({className:'',html:'<div class="pin s">S</div>',iconSize:[28,28]})}).addTo(layer);
-  seq.slice(1,-1).forEach((i,k)=>L.marker([pts[i].lat,pts[i].lng],{icon:L.divIcon({className:'',html:`<div class="pin">${k+1}</div>`,iconSize:[28,28]})}).addTo(layer));
+  seq.slice(1,-1).forEach((i,k)=>L.marker([pts[i].lat,pts[i].lng],{icon:L.divIcon({className:'',html:`<div class="pin">${k+1}</div>`,iconSize:[28,28]})}).bindTooltip(`${k+1}件目（入力の${pts[i].row}）`).addTo(layer));
   let line=L.polyline(ll,{color:'#e8251a',weight:4,dashArray:'6 6'}).addTo(layer);
   map.fitBounds(line.getBounds(),{padding:[30,30]});
   if(road)try{
