@@ -75,6 +75,9 @@ ol.legs .a small{display:block;color:var(--sub);font-size:13px}
 ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .pin{width:28px;height:28px;border-radius:50%;background:var(--ac);color:#fff;border:2px solid #fff;display:grid;place-items:center;font:700 13px system-ui;box-shadow:0 1px 4px #0006}
 .pin.s{background:#16191c}
+.pw{position:relative;width:34px;height:34px}
+.pw .pin{width:34px;height:34px;font-size:16px}
+.pw i{position:absolute;left:28px;top:-8px;background:#fff;color:#16191c;border:2px solid #16191c;border-radius:10px;padding:0 5px;font:700 11px/16px system-ui;font-style:normal;white-space:nowrap;box-shadow:0 1px 3px #0005}
 .note{font-size:12px;color:var(--sub);margin-top:10px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -129,6 +132,8 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 {
 const $=id=>document.getElementById(id);
 const KEY='visit-route-v1';
+// 入力時の番号を A,B,C… で表す
+const lt=n=>n<=26?String.fromCharCode(64+n):String(n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // 出発地・帰着地（固定）
 const START={name:'パナソニック 東京北サービスセンター',addr:'東京都杉並区本天沼3丁目43番16号'};
@@ -138,7 +143,7 @@ function save(){try{localStorage.setItem(KEY,JSON.stringify({stops:stopsIn(),sta
 // 訪問先の入力値 {addr, from, to}（from/to は "HH:MM" または空）
 function stopsIn(){return [...document.querySelectorAll('#list .stop')].map(s=>({addr:s.querySelector('.ad').value.trim(),from:s.querySelector('.fr').value,to:s.querySelector('.to').value}))}
 function renderList(vals){
-  $('list').innerHTML=vals.map((v,i)=>`<div class="stop"><div class="row"><span class="n">${i+1}</span><input type="text" class="ad" value="${esc(v.addr||'')}" placeholder="訪問先の住所"><button type="button" data-del="${i}" aria-label="削除">✕</button></div>
+  $('list').innerHTML=vals.map((v,i)=>`<div class="stop"><div class="row"><span class="n">${lt(i+1)}</span><input type="text" class="ad" value="${esc(v.addr||'')}" placeholder="訪問先の住所"><button type="button" data-del="${i}" aria-label="削除">✕</button></div>
 <div class="win"><span>時間指定</span><input type="time" class="fr" value="${esc(v.from||'')}" aria-label="この時刻以降に訪問">〜<input type="time" class="to" value="${esc(v.to||'')}" aria-label="この時刻までに到着"><button type="button" data-clr="${i}">なし</button></div></div>`).join('');
 }
 function load(){
@@ -350,7 +355,7 @@ function render(){
     const notes=[(p.from||p.to)?`指定 ${p.from||''}〜${p.to||''}`:''];
     if(L.wait>=60)notes.push(`<span class="wait">${fmtMin(L.wait)}待って${fmtT(L.start)}から訪問</span>`);
     if(L.over>0)notes.push(`<span class="late">${fmtMin(L.over)}遅れ</span>`);
-    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目<span class="src">入力の<b>${p.row}</b></span><span class="mvb"><button type="button" data-mv="${k-1},-1" aria-label="${k}件目を1つ前へ"${k===1?' disabled':''}>↑</button><button type="button" data-mv="${k-1},1" aria-label="${k}件目を1つ後ろへ"${k===seq.length-2?' disabled':''}>↓</button></span>${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}<button type="button" class="cp" data-copy="${esc(p.addr)}">コピー</button>${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}${emap}</li>`);
+    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目<span class="src">入力の<b>${lt(p.row)}</b></span><span class="mvb"><button type="button" data-mv="${k-1},-1" aria-label="${k}件目を1つ前へ"${k===1?' disabled':''}>↑</button><button type="button" data-mv="${k-1},1" aria-label="${k}件目を1つ後ろへ"${k===seq.length-2?' disabled':''}>↓</button></span>${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}<button type="button" class="cp" data-copy="${esc(p.addr)}">コピー</button>${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}${emap}</li>`);
   }
   $('legs').innerHTML=rows.join('');
   const wait=R.legs.reduce((s,l)=>s+l.wait,0);
@@ -404,7 +409,8 @@ async function drawMap(pts,seq,road){
   layer=L.layerGroup().addTo(map);
   const ll=seq.map(i=>[pts[i].lat,pts[i].lng]);
   L.marker(ll[0],{icon:L.divIcon({className:'',html:'<div class="pin s">S</div>',iconSize:[28,28]})}).addTo(layer);
-  seq.slice(1,-1).forEach((i,k)=>L.marker([pts[i].lat,pts[i].lng],{icon:L.divIcon({className:'',html:`<div class="pin">${k+1}</div>`,iconSize:[28,28]})}).bindTooltip(`${k+1}件目（入力の${pts[i].row}）`).addTo(layer));
+  // ピン：入力時の記号（A,B,C…）を大きく、今の訪問順を右上に小さく添える
+  seq.slice(1,-1).forEach((i,k)=>L.marker([pts[i].lat,pts[i].lng],{icon:L.divIcon({className:'',html:`<div class="pw"><div class="pin">${lt(pts[i].row)}</div><i>${k+1}件目</i></div>`,iconSize:[34,34]})}).bindTooltip(`${lt(pts[i].row)}：${k+1}件目　${esc(pts[i].addr)}`).addTo(layer));
   let line=L.polyline(ll,{color:'#e8251a',weight:4,dashArray:'6 6'}).addTo(layer);
   map.fitBounds(line.getBounds(),{padding:[30,30]});
   if(road)try{
