@@ -61,6 +61,8 @@ label{font-size:13px;color:var(--sub);display:block;margin-bottom:4px}
 ol.legs{list-style:none;margin:0;padding:0}
 ol.legs li{display:flex;flex-wrap:wrap;gap:10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
 .legmap{flex-basis:100%}
+.mvb{display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle}
+.mvb button{min-height:32px;width:40px;padding:0;font-size:15px;border-radius:8px}
 .cp{min-height:32px;padding:0 10px;font-size:12px;border-radius:16px;margin-left:6px;vertical-align:middle;color:var(--ac2)}
 .cp.done{background:var(--ac2);border-color:var(--ac2);color:#fff}
 .legmap summary{cursor:pointer;font-size:13px;color:var(--ac2);min-height:32px;display:flex;align-items:center}
@@ -118,7 +120,7 @@ ol.legs a{flex:none;font-size:13px;color:var(--ac2);text-decoration:none;border:
 <p>Maps Embed API のキーを入れると、各区間の地図をGoogle公式の埋め込みで表示します（無料）。キーはこの端末のブラウザにだけ保存されます。空のままでも簡易表示で試せます。</p>
 <div class="saveRow"><input type="text" id="gkey" aria-label="Google Maps APIキー" placeholder="AIza…" autocomplete="off"><button type="button" id="gkeySave">保存</button></div>
 </details>
-<p class="note">各区間の「タクシー／電車・バス」を押すと、その区間の移動手段を変えられます。到着時刻はすぐ計算し直し、順番も見直したいときは「この移動手段で順番を計算し直す」を押してください。タクシーの時間は道路データ（OpenStreetMap）からの目安で、渋滞は含みません。電車・バスの時間は距離から出したおおよその目安（駅までの徒歩と待ち時間込み）なので、実際の乗換は「乗換」でGoogleマップを開いて確認してください。「Googleマップでナビ開始」は全区間タクシーのときに出ます。</p>
+<p class="note">各区間の「タクシー／電車・バス」を押すと、その区間の移動手段を変えられます。到着時刻はすぐ計算し直します。↑↓で訪問の順番を手動で入れ替えることもできます。一番早い順番に計算し直したいときは「この移動手段で順番を計算し直す」を押してください。タクシーの時間は道路データ（OpenStreetMap）からの目安で、渋滞は含みません。電車・バスの時間は距離から出したおおよその目安（駅までの徒歩と待ち時間込み）なので、実際の乗換は「乗換」でGoogleマップを開いて確認してください。「Googleマップでナビ開始」は全区間タクシーのときに出ます。</p>
 </section>
 </main>
 
@@ -348,7 +350,7 @@ function render(){
     const notes=[(p.from||p.to)?`指定 ${p.from||''}〜${p.to||''}`:''];
     if(L.wait>=60)notes.push(`<span class="wait">${fmtMin(L.wait)}待って${fmtT(L.start)}から訪問</span>`);
     if(L.over>0)notes.push(`<span class="late">${fmtMin(L.over)}遅れ</span>`);
-    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目<span class="src">入力の<b>${p.row}</b></span>${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}<button type="button" class="cp" data-copy="${esc(p.addr)}">コピー</button>${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}${emap}</li>`);
+    rows.push(`<li><span class="t${L.over>0?' late':''}">${fmtT(L.arr)}</span><span class="a">${k}件目<span class="src">入力の<b>${p.row}</b></span><span class="mvb"><button type="button" data-mv="${k-1},-1" aria-label="${k}件目を1つ前へ"${k===1?' disabled':''}>↑</button><button type="button" data-mv="${k-1},1" aria-label="${k}件目を1つ後ろへ"${k===seq.length-2?' disabled':''}>↓</button></span>${L.over>0?' <span class="late">間に合いません</span>':''}<small>${esc(p.addr)}<button type="button" class="cp" data-copy="${esc(p.addr)}">コピー</button>${notes.some(Boolean)?'<br>'+notes.filter(Boolean).join('・'):''}</small>${pick}</span>${nav}${emap}</li>`);
   }
   $('legs').innerHTML=rows.join('');
   const wait=R.legs.reduce((s,l)=>s+l.wait,0);
@@ -372,6 +374,15 @@ document.addEventListener('click',async e=>{
   setTimeout(()=>{if(b.isConnected){b.textContent='コピー';b.classList.remove('done')}},1500);
 });
 $('legs').addEventListener('click',e=>{
+  // 訪問順の手動並べ替え：前後の訪問先と入れ替えて、時刻を計算し直す
+  const mv=e.target.closest('[data-mv]');
+  if(mv&&last){
+    const [i,d]=mv.dataset.mv.split(',').map(Number),j=i+d,o=last.order;
+    if(j<0||j>=o.length)return;
+    [o[i],o[j]]=[o[j],o[i]];render();
+    const f=document.querySelector(`[data-mv="${j},${d}"]`);(f&&!f.disabled?f:document.querySelector(`[data-mv="${j},${-d}"]`))?.focus();
+    return;
+  }
   const b=e.target.closest('[data-leg]');if(!b||!last)return;
   last.over[b.dataset.leg]=b.dataset.m;render();
 });
